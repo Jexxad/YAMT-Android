@@ -2,7 +2,7 @@
 
 Android port of the write function of [Yet Another Mifare Tool](https://github.com/skylandersNFC/Yet-Another-Mifare-Tool). Uses the phone's own NFC, no USB reader.
 
-1. Install the APK from the latest **Build APK** run (Actions → artifact).
+1. Install `YAMT-Android.apk` from the **latest** release.
 2. Tap **Select dump**, pick a 1024-byte Skylanders dump.
 3. Hold a MIFARE S50 1K card to the phone until it says **Done**.
 

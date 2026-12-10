@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -10,7 +12,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
       - run: gradle test assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: YAMT-Android-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish APK as release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk YAMT-Android.apk
+          gh release delete latest --cleanup-tag -y || true
+          gh release create latest YAMT-Android.apk --title "Latest build" --notes "Built from ${{ github.sha }}"
