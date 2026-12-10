@@ -6,7 +6,16 @@ import android.net.Uri
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.MifareClassic
+import android.os.Build
 import android.os.Bundle
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 import android.provider.OpenableColumns
 import android.widget.Button
 import android.widget.LinearLayout
@@ -35,14 +44,81 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            // Android 15 draws edge-to-edge, so keep content clear of the status/nav bars.
+            setOnApplyWindowInsetsListener { v, i ->
+                v.setPadding(pad, pad + i.systemWindowInsetTop, pad, pad + i.systemWindowInsetBottom); i
+            }
             addView(select); addView(status)
             addView(ScrollView(this@MainActivity).apply { addView(log) })
         })
         status.text = when {
             nfc == null -> "This phone has no NFC."
-            else -> "Step 1: select a Skylanders dump (.bin / .dump, 1024 bytes)."
+            else -> "Step 1: tap Select dump, or press SEND TO PHONE in YAMT on your PC (same Wi-Fi)."
         }
+    }
+
+    // ---------- PC link: UDP "YAMT?" discovery + TCP "<name>\n" + 1024-byte dump, progress lines sent back ----------
+    private var udp: DatagramSocket? = null
+    private var server: ServerSocket? = null
+    @Volatile private var pc: Socket? = null
+    private val pcOut = Executors.newSingleThreadExecutor()
+
+    private fun startLink() {
+        thread {
+            runCatching {
+                DatagramSocket(PORT).also { udp = it }.use { s ->
+                    val buf = ByteArray(64)
+                    while (true) {
+                        val p = DatagramPacket(buf, buf.size)
+                        s.receive(p)
+                        if (String(p.data, 0, p.length) != "YAMT?") continue
+                        val r = "YAMT! ${Build.MODEL}".toByteArray()
+                        s.send(DatagramPacket(r, r.size, p.address, p.port))
+                    }
+                }
+            }
+        }
+        thread {
+            runCatching {
+                ServerSocket(PORT).also { server = it }.use { ss ->
+                    while (true) {
+                        val c = ss.accept()
+                        runCatching { receive(c) }.onFailure { c.close() }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopLink() {
+        udp?.close(); server?.close()
+        finishPc()
+    }
+
+    private fun receive(c: Socket) {
+        c.soTimeout = 10_000
+        val inp = DataInputStream(c.getInputStream())
+        val name = ByteArrayOutputStream().apply {
+            while (true) { val b = inp.read(); if (b == -1 || b == '\n'.code) break; if (size() < 256) write(b) }
+        }.toString("UTF-8")
+        val bytes = ByteArray(Skylander.DUMP_SIZE).also { inp.readFully(it) }
+        c.soTimeout = 0
+        pc?.close()
+        pc = c
+        dump = bytes
+        runOnUiThread { log.text = "" }
+        ui("Loaded $name from PC. Hold a card to the back of the phone.")
+    }
+
+    private fun sendToPc(msg: String) {
+        val s = pc ?: return
+        pcOut.execute { runCatching { s.getOutputStream().write((msg + "\n").toByteArray()) } }
+    }
+
+    private fun finishPc() {
+        val s = pc ?: return
+        pc = null
+        pcOut.execute { runCatching { s.close() } }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -67,11 +143,13 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         super.onResume()
         nfc?.enableReaderMode(this, this,
             NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS, null)
+        startLink()
     }
 
     override fun onPause() {
         super.onPause()
         nfc?.disableReaderMode(this)
+        stopLink()
     }
 
     // Runs on an NFC binder thread, so blocking IO is fine here.
@@ -85,6 +163,8 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         } catch (e: Exception) {
             line("Error: ${e.message ?: e.javaClass.simpleName}")
             ui("Write failed. Card moved or not supported. See log.")
+        } finally {
+            finishPc()
         }
     }
 
@@ -141,8 +221,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     }
 
     private fun hex(b: ByteArray) = b.joinToString("") { "%02X".format(it) }
-    private fun ui(msg: String) = runOnUiThread { status.text = msg }
-    private fun line(msg: String) = runOnUiThread { log.append(msg + "\n") }
+    private fun ui(msg: String) { sendToPc(msg); runOnUiThread { status.text = msg } }
+    private fun line(msg: String) { sendToPc(msg); runOnUiThread { log.append(msg + "\n") } }
 
-    companion object { private const val PICK = 1 }
+    companion object {
+        private const val PICK = 1
+        private const val PORT = 8732
+    }
 }
