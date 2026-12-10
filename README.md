@@ -8,7 +8,7 @@ Android port of the write function of [Yet Another Mifare Tool](https://github.c
 
 Send from PC instead:
 1. Open YAMT on the phone, same Wi-Fi as the PC.
-2. In YAMT on Windows, select a dump, press **SEND TO PHONE**.
+2. In [YAMT for Windows v1.4.0](https://github.com/Jexxad/YAMT-Android/releases/tag/windows-v1.4.0), select a dump, press **SEND TO PHONE**.
 3. Hold the card to the phone. Progress shows in the PC log.
 
 Limits:
